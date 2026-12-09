@@ -2,6 +2,7 @@ using PlaudeArchiver.Core;
 using Windows.Devices.Bluetooth;
 using Windows.Devices.Bluetooth.Advertisement;
 using Windows.Devices.Bluetooth.GenericAttributeProfile;
+using Windows.Devices.Enumeration;
 using Windows.Devices.Radios;
 using Windows.Security.Cryptography;
 
@@ -205,6 +206,14 @@ sealed class BleManager : IBleLink
         if (adapter == null) throw new BleFatalException("No Bluetooth adapter found. This PC needs Bluetooth 4.0 (LE) or later.");
         if (!adapter.IsLowEnergySupported || !adapter.IsCentralRoleSupported)
             throw new BleFatalException("This PC's Bluetooth adapter does not support Bluetooth LE central mode.");
+        // Which adapter Windows is using: a weak or wrong adapter is a common reason for a scan
+        // that hears almost nothing.
+        try
+        {
+            var info = await DeviceInformation.CreateFromIdAsync(adapter.DeviceId);
+            Store.Log($"adapter: {info?.Name ?? "?"} ({adapter.DeviceId})");
+        }
+        catch (Exception e) { Store.Log($"adapter: {adapter.DeviceId} (name unavailable: {e.Message})"); }
         var r = await adapter.GetRadioAsync();
         if (r == null) throw new BleFatalException("Windows did not report a Bluetooth radio.");
         if (radio == null)
@@ -244,18 +253,22 @@ sealed class BleManager : IBleLink
         announced.Clear();
         var tcs = new TaskCompletionSource<Candidate>(TaskCreationOptions.RunContinuationsAsynchronously);
         scanTcs = tcs;
-        // Active scanning also gets the scan responses, which carry the name.
-        var w = new BluetoothLEAdvertisementWatcher { ScanningMode = BluetoothLEScanningMode.Active };
-        // Also hear Bluetooth 5 extended advertisements, in case the device uses them.
-        try { w.AllowExtendedAdvertisements = true; }
-        catch (Exception e) { Trace($"extended advertisements not available: {e.Message}"); }
-        w.Received += OnAdvert;
-        w.Stopped += OnWatcherStopped;
-        watcher = w;
         try
         {
-            w.Start();
-            return await tcs.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            // Two 10-second halves: first with Bluetooth 5 extended advertisements allowed, then a
+            // plain scan. Some adapter drivers report little or nothing in extended mode.
+            foreach (bool extended in new[] { true, false })
+            {
+                int before = t.TotalPackets;
+                StartWatcher(extended);
+                try { return await tcs.Task.WaitAsync(TimeSpan.FromSeconds(10)); }
+                catch (TimeoutException)
+                {
+                    Trace($"{(extended ? "extended" : "plain")} scan: {t.TotalPackets - before} packets in 10 s");
+                    StopScan();
+                }
+            }
+            throw new TimeoutException();
         }
         catch (TimeoutException)
         {
@@ -270,6 +283,21 @@ sealed class BleManager : IBleLink
             StopScan();
             if (scanTcs == tcs) scanTcs = null;
         }
+    }
+
+    void StartWatcher(bool extended)
+    {
+        // Active scanning also gets the scan responses, which carry the name.
+        var w = new BluetoothLEAdvertisementWatcher { ScanningMode = BluetoothLEScanningMode.Active };
+        if (extended)
+        {
+            try { w.AllowExtendedAdvertisements = true; }
+            catch (Exception e) { Trace($"extended advertisements not available: {e.Message}"); }
+        }
+        w.Received += OnAdvert;
+        w.Stopped += OnWatcherStopped;
+        watcher = w;
+        w.Start();
     }
 
     void OnAdvert(BluetoothLEAdvertisementWatcher sender, BluetoothLEAdvertisementReceivedEventArgs e)

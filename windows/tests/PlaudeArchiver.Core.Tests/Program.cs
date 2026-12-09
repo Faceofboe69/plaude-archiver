@@ -184,12 +184,15 @@ t.Test("Scan: service UUID 0x504C marks a Plaud; known serial is a sure match", 
 t.Test("Scan: the miss message says what was heard", () =>
 {
     t.Eq(new ScanTracker().DescribeMiss().Contains("no Bluetooth LE devices"), true);
+    var weak = new ScanTracker();
+    for (int i = 0; i < 4; i++) weak.Add(0x10303BB35D1C, null, noUuids, noMfr, -94);
+    t.Eq(weak.DescribeMiss().Contains("heard almost nothing: 4 packets from 1"), true, "the log from a real PC");
     var s = new ScanTracker();
-    s.Add(0x6, "Speaker", noUuids, noMfr, -50);
-    t.Eq(s.DescribeMiss().Contains("among 1 Bluetooth devices"), true);
+    for (ulong a = 0x60; a < 0x66; a++) s.Add(a, "Speaker", noUuids, noMfr, -50);
+    t.Eq(s.DescribeMiss().Contains("among 6 Bluetooth devices"), true);
     s.Add(0x7, "PLAUD NOTE", noUuids, noMfr, -50);
     t.Eq(s.DescribeMiss().Contains("never showed its serial"), true);
-    t.Eq(s.Summary().First().Contains("2 devices"), true);
+    t.Eq(s.Summary().First().Contains("7 devices"), true);
 });
 
 // ---------- against the simulated device ----------

@@ -102,6 +102,11 @@ public sealed class ScanTracker
         var plaud = PlaudDevices.ToList();
         if (devices.Count == 0)
             return "Windows heard no Bluetooth LE devices at all during the scan. Check that Bluetooth is on and working, then try again.";
+        if (plaud.Count == 0 && devices.Count <= 3 && TotalPackets < 40)
+            return $"Windows heard almost nothing: {TotalPackets} packets from {devices.Count} Bluetooth device(s) in 20 seconds, " +
+                   "where a working radio usually hears dozens of devices. This PC's Bluetooth reception looks very weak or blocked. " +
+                   "On a desktop, check that the antennas are attached to the Wi-Fi/Bluetooth card on the back of the PC. " +
+                   "With a USB Bluetooth adapter, move it to a front port or a short USB extension cable.";
         if (plaud.Count > 0)
         {
             var d = plaud.MaxBy(x => x.Rssi)!;
