@@ -13,7 +13,6 @@ namespace PlaudeArchiver;
 sealed class BleManager : IBleLink
 {
     static readonly Guid ServiceUuid = BluetoothUuidHelper.FromShortId(Proto.Service);
-    static readonly Guid AdvertUuid = BluetoothUuidHelper.FromShortId(Proto.AdvertService);
     static readonly Guid NotifyUuid = BluetoothUuidHelper.FromShortId(Proto.NotifyChar);
     static readonly Guid WriteUuid = BluetoothUuidHelper.FromShortId(Proto.WriteChar);
 
@@ -44,7 +43,9 @@ sealed class BleManager : IBleLink
     // Scan state.
     BluetoothLEAdvertisementWatcher? watcher;
     TaskCompletionSource<Candidate>? scanTcs;
-    readonly Dictionary<ulong, Candidate> candidates = [];
+    ScanTracker? tracker;
+    readonly Dictionary<ulong, BluetoothAddressType> addressTypes = [];
+    readonly HashSet<ulong> announced = [];
     CancellationTokenSource? pickTimer;
     HashSet<string> knownSerials = [];
 
@@ -237,11 +238,17 @@ sealed class BleManager : IBleLink
         }
 
         Log("Looking for a Plaud device…");
-        candidates.Clear();
+        var t = new ScanTracker { KnownAddress = KnownAddress, KnownSerials = knownSerials };
+        tracker = t;
+        addressTypes.Clear();
+        announced.Clear();
         var tcs = new TaskCompletionSource<Candidate>(TaskCreationOptions.RunContinuationsAsynchronously);
         scanTcs = tcs;
         // Active scanning also gets the scan responses, which carry the name.
         var w = new BluetoothLEAdvertisementWatcher { ScanningMode = BluetoothLEScanningMode.Active };
+        // Also hear Bluetooth 5 extended advertisements, in case the device uses them.
+        try { w.AllowExtendedAdvertisements = true; }
+        catch (Exception e) { Trace($"extended advertisements not available: {e.Message}"); }
         w.Received += OnAdvert;
         w.Stopped += OnWatcherStopped;
         watcher = w;
@@ -253,7 +260,10 @@ sealed class BleManager : IBleLink
         catch (TimeoutException)
         {
             // 20 s of scanning already covers many adverts; another round would only add a wait.
-            throw new BleFatalException("Could not find the device. Make sure it is on, nearby, and not connected to the Plaud phone app.");
+            // Log what the scan did hear, so a miss can be told apart: no adverts at all, a Plaud
+            // without its serial, or no Plaud among the neighbours.
+            foreach (var line in t.Summary()) Trace(line);
+            throw new BleFatalException(t.DescribeMiss());
         }
         finally
         {
@@ -269,54 +279,40 @@ sealed class BleManager : IBleLink
         int rssi = e.RawSignalStrengthInDBm;
         string? name = string.IsNullOrEmpty(e.Advertisement.LocalName) ? null : e.Advertisement.LocalName;
         var uuids = e.Advertisement.ServiceUuids.ToList();
-        // The serial lives in the manufacturer data. Windows splits off the company id, so put it
-        // back in front: the bytes then match what the macOS app parsed.
-        string? serial = null;
+        // Windows reports manufacturer data without its 2-byte company id; ScanTracker puts it back.
+        var mfr = new List<(ushort, byte[])>();
         foreach (var m in e.Advertisement.ManufacturerData)
         {
             CryptographicBuffer.CopyToByteArray(m.Data, out byte[]? d);
-            d ??= [];
-            var full = new byte[2 + d.Length];
-            full[0] = (byte)m.CompanyId; full[1] = (byte)(m.CompanyId >> 8);
-            d.CopyTo(full, 2);
-            serial ??= Proto.SerialFromManufacturerData(full);
+            mfr.Add((m.CompanyId, d ?? []));
         }
-        Post(() => { if (sender == watcher) OnCandidate(addr, addrType, name, uuids, serial, rssi); });
+        Post(() => { if (sender == watcher) OnPacket(addr, addrType, name, uuids, mfr, rssi); });
     }
 
-    void OnCandidate(ulong addr, BluetoothAddressType addrType, string? name, List<Guid> uuids, string? serial, int rssi)
+    // Every packet goes into the tracker first, Plaud or not. Windows delivers a device's
+    // advertisement and scan response separately, and the serial can be in one while the name or
+    // service UUID is in the other; only the merged record shows both.
+    void OnPacket(ulong addr, BluetoothAddressType addrType, string? name, List<Guid> uuids,
+                  List<(ushort, byte[])> mfr, int rssi)
     {
-        if (scanTcs == null || scanTcs.Task.IsCompleted) return;
-        // Require a strong Plaud signal: the service UUID or a Plaud name. The manufacturer-data
-        // serial is NOT enough to match on: its loose hex heuristic fires on unrelated beacons.
-        // The device we last completed a handshake with counts even after a rename.
-        bool isPlaud = addr == KnownAddress
-            || uuids.Contains(AdvertUuid) || uuids.Contains(ServiceUuid)
-            || (name?.Contains("plaud", StringComparison.OrdinalIgnoreCase) ?? false);
-        if (!isPlaud) return;
-        // The serial is not always in the same advertisement that carried the name or service.
-        // Keep what earlier adverts gave.
-        if (!candidates.TryGetValue(addr, out var c))
-        {
-            c = new Candidate { Address = addr };
-            candidates[addr] = c;
-            Trace($"candidate {addr:X12} {name ?? "?"} serial {serial ?? "-"} rssi {rssi}");
-        }
-        c.AddressType = addrType;
-        c.Name = name ?? c.Name;
-        c.Serial = serial ?? c.Serial;
-        c.Rssi = rssi;
-        Consider(c);
+        if (scanTcs == null || scanTcs.Task.IsCompleted || tracker == null) return;
+        var d = tracker.Add(addr, name, uuids, mfr, rssi);
+        if (d == null) return;
+        addressTypes[addr] = addrType;
+        if (!tracker.IsPlaud(d)) return;
+        if (announced.Add(addr)) Trace($"candidate {addr:X12} {d.Name ?? "?"} serial {d.Serial ?? "-"} rssi {rssi}");
+        Consider(d);
     }
 
     // A sure match (the last device that completed a handshake, or a serial we hold a signature
     // for) is taken at once. A device with another serial may be a new one to authorise: wait
     // 1.5 s for a better match, then take the strongest. A device that shows no serial is never
     // taken: without its serial there is no signature to send, and the unlock would only hang.
-    void Consider(Candidate c)
+    void Consider(ScanTracker.Device d)
     {
-        if (c.Address == KnownAddress || (c.Serial != null && knownSerials.Contains(c.Serial))) { Choose(c); return; }
-        if (c.Serial == null || pickTimer != null) return;
+        if (tracker == null) return;
+        if (tracker.IsSureMatch(d)) { Choose(d); return; }
+        if (d.Serial == null || pickTimer != null) return;
         var cts = new CancellationTokenSource();
         pickTimer = cts;
         _ = Task.Delay(1500, cts.Token).ContinueWith(t =>
@@ -324,19 +320,29 @@ sealed class BleManager : IBleLink
             if (t.IsCanceled) return;
             Post(() =>
             {
-                if (pickTimer != cts || scanTcs == null) return;
-                var best = candidates.Values.Where(x => x.Serial != null).MaxBy(x => x.Rssi);
-                if (best != null) Choose(best);
+                if (pickTimer != cts || scanTcs == null || tracker == null) return;
+                if (tracker.Best() is { } best) Choose(best);
             });
         }, TaskScheduler.Default);
     }
 
-    void Choose(Candidate c)
+    void Choose(ScanTracker.Device d)
     {
         pickTimer?.Cancel(); pickTimer = null;
-        Log($"Found {c.Name ?? "device"}{(c.Serial != null ? $" (serial {c.Serial})" : "")}.");
-        Trace($"chose {c.Address:X12} rssi {c.Rssi} from {candidates.Count} candidate(s)");
-        scanTcs?.TrySetResult(c);
+        Log($"Found {d.Name ?? "device"}{(d.Serial != null ? $" (serial {d.Serial})" : "")}.");
+        if (tracker != null)
+        {
+            Trace($"chose {d.Address:X12} rssi {d.Rssi} from {tracker.PlaudDevices.Count()} Plaud candidate(s)");
+            foreach (var line in tracker.Summary(5)) Trace(line);
+        }
+        scanTcs?.TrySetResult(new Candidate
+        {
+            Address = d.Address,
+            AddressType = addressTypes.TryGetValue(d.Address, out var type) ? type : null,
+            Name = d.Name,
+            Serial = d.Serial,
+            Rssi = d.Rssi,
+        });
     }
 
     void OnWatcherStopped(BluetoothLEAdvertisementWatcher sender, BluetoothLEAdvertisementWatcherStoppedEventArgs e)

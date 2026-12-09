@@ -125,6 +125,73 @@ t.Test("JWT claims give the region host and the user id", () =>
     t.Eq(PlaudApi.HostFromToken("garbage"), "https://api.plaud.ai");
 });
 
+// ---------- scanning (Windows delivers advert and scan response separately) ----------
+
+// Manufacturer data as Windows reports it (no company id): model 0x0371 = 881 at bytes 1-2,
+// serial at bytes 9-16, protocol 20 at bytes 18-19, per the protocol notes.
+static byte[] PlaudMfr(string serial) =>
+    Convert.FromHexString("00" + "7103" + "0000000000000000"[..12] + serial + "00" + "1400");
+var noUuids = Array.Empty<Guid>();
+var noMfr = Array.Empty<(ushort, byte[])>();
+
+t.Test("Scan: serial in the advert, name in the scan response, merged per device", () =>
+{
+    var s = new ScanTracker();
+    var adv = s.Add(0xAABB, null, noUuids, [(ScanTracker.PlaudCompanyId, PlaudMfr("881ABCDEF0123456"))], -60)!;
+    var rsp = s.Add(0xAABB, "PLAUD_NOTE", noUuids, noMfr, -61)!;
+    t.Eq(ReferenceEquals(adv, rsp), true, "one record per address");
+    t.Eq(s.IsPlaud(rsp), true);
+    t.Eq(rsp.Serial, "881ABCDEF0123456");
+    t.Eq(s.Best()?.Address, 0xAABBUL);
+});
+
+t.Test("Scan: scan response first, serial later, still merged", () =>
+{
+    var s = new ScanTracker();
+    s.Add(0x1, "PLAUD NOTE", noUuids, noMfr, -55);
+    var d = s.Add(0x1, null, noUuids, [(ScanTracker.PlaudCompanyId, PlaudMfr("881ABCDEF0123456"))], -55)!;
+    t.Eq(d.Serial, "881ABCDEF0123456");
+    t.Eq(s.Best()?.Address, 0x1UL);
+});
+
+t.Test("Scan: Plaud manufacturer data alone is a strong enough signal", () =>
+{
+    var s = new ScanTracker();
+    var d = s.Add(0x2, null, noUuids, [(ScanTracker.PlaudCompanyId, PlaudMfr("881ABCDEF0123456"))], -70)!;
+    t.Eq(s.IsPlaud(d), true);
+});
+
+t.Test("Scan: a random beacon that happens to contain 881... is not a Plaud", () =>
+{
+    var s = new ScanTracker();
+    var d = s.Add(0x3, null, noUuids, [((ushort)0x004C, Convert.FromHexString("0215881ABCDEF01234560000"))], -40)!;
+    t.Eq(s.IsPlaud(d), false, "other company id");
+    var d2 = s.Add(0x4, null, noUuids, [(ScanTracker.PlaudCompanyId, Convert.FromHexString("00FFFF881ABCDEF0123456"))], -40)!;
+    t.Eq(s.IsPlaud(d2), false, "company 0x005D but no matching model code");
+    t.Eq(s.Best(), null);
+});
+
+t.Test("Scan: service UUID 0x504C marks a Plaud; known serial is a sure match", () =>
+{
+    var s = new ScanTracker { KnownSerials = new HashSet<string> { "881ABCDEF0123456" } };
+    var d = s.Add(0x5, null, [ScanTracker.ShortUuid(0x504C)], noMfr, -50)!;
+    t.Eq(s.IsPlaud(d), true);
+    t.Eq(s.IsSureMatch(d), false, "no serial yet");
+    s.Add(0x5, null, noUuids, [(ScanTracker.PlaudCompanyId, PlaudMfr("881ABCDEF0123456"))], -50);
+    t.Eq(s.IsSureMatch(d), true);
+});
+
+t.Test("Scan: the miss message says what was heard", () =>
+{
+    t.Eq(new ScanTracker().DescribeMiss().Contains("no Bluetooth LE devices"), true);
+    var s = new ScanTracker();
+    s.Add(0x6, "Speaker", noUuids, noMfr, -50);
+    t.Eq(s.DescribeMiss().Contains("among 1 Bluetooth devices"), true);
+    s.Add(0x7, "PLAUD NOTE", noUuids, noMfr, -50);
+    t.Eq(s.DescribeMiss().Contains("never showed its serial"), true);
+    t.Eq(s.Summary().First().Contains("2 devices"), true);
+});
+
 // ---------- against the simulated device ----------
 
 using var userKey = Crypto.ImportRsaPrivateKey(privPem);
