@@ -291,6 +291,8 @@ public sealed class DeviceClient(IBleLink link)
         while (total == null || files.Count < total)
         {
             var b = await WaitCommandAsync(Proto.CMD_GET_REC_SESSIONS, 15);
+            // The raw reply in the log: session ids and sizes only, nothing secret.
+            OnTrace($"session list packet ({b.Length} bytes): {Wire.Hex(b)}");
             if (total == null && b.Length >= 9) total = Wire.Le16(b, 7);
             if (b.Length < 11) continue;
             int idx = Wire.Le16(b, 9);
@@ -302,6 +304,7 @@ public sealed class DeviceClient(IBleLink link)
                 if (seen.Add(sid)) files.Add(new RecordingInfo(sid, size));
             }
         }
+        OnTrace($"session list: {files.Count} recording(s), protocol {portVersion}");
         return files;
     }
 
