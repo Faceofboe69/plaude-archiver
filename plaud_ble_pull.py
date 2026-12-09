@@ -406,7 +406,7 @@ async def run(args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--scan", action="store_true", help="list nearby Plaud devices")
-    ap.add_argument("--address", help="BLE address (macOS: the UUID that --scan prints)")
+    ap.add_argument("--address", help="BLE address as --scan prints it (Windows: the MAC address; macOS: a UUID)")
     ap.add_argument("--token", help="bind token: your user_id padded with 0 to 32 chars")
     ap.add_argument("--port-version", type=int, default=9,
                     help="protocol version from the advertisement; >= 9 sends a 32-char token")

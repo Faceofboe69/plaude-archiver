@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- 10.0.19041 brings the WinRT Bluetooth LE projections (Windows.Devices.Bluetooth). -->
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>12</LangVersion>
+    <AssemblyName>PlaudeArchiver</AssemblyName>
+    <RootNamespace>PlaudeArchiver</RootNamespace>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <Product>Plaude Archiver for Windows</Product>
+    <Description>Pull your own Plaud Note Pro recordings over Bluetooth LE, with no cloud sync.</Description>
+    <!-- Lets the project restore and compile on a non-Windows CI runner too. -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The sign-in window. The WebView2 runtime itself ships with Windows 11. -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PlaudeArchiver.Core\PlaudeArchiver.Core.csproj" />
+    <EmbeddedResource Include="app.ico" LogicalName="PlaudeArchiver.app.ico" />
+  </ItemGroup>
+
+</Project>

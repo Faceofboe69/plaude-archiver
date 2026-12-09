@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- A plain console runner (no test framework packages), so it runs anywhere.
+       Run it with the vectors folder from tests/vectors/make_vectors.py as its argument. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>12</LangVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\PlaudeArchiver.Core\PlaudeArchiver.Core.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,54 @@
+name: windows
+
+on:
+  push:
+    paths: ['windows/**', '.github/workflows/windows.yml', 'plaud_ble_pull.py']
+  pull_request:
+    paths: ['windows/**', '.github/workflows/windows.yml', 'plaud_ble_pull.py']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: windows
+
+jobs:
+  core-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install cryptography
+      - name: Make test vectors (Python cryptography + the original script as reference)
+        run: python tests/vectors/make_vectors.py tests/vectors/out
+      - name: Core tests (crypto, protocol, simulated Note Pro)
+        run: dotnet run -c Release --project tests/PlaudeArchiver.Core.Tests -- tests/vectors/out
+
+  build:
+    needs: core-tests
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Publish single-file exe
+        run: >
+          dotnet publish src/PlaudeArchiver/PlaudeArchiver.csproj -c Release -r win-${{ matrix.arch }}
+          --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true -o dist/win-${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PlaudeArchiver-win-${{ matrix.arch }}
+          path: windows/dist/win-${{ matrix.arch }}/PlaudeArchiver.exe

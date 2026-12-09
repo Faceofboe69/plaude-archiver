@@ -1,0 +1,27 @@
+# Build output
+bin/
+obj/
+dist/
+*.user
+.vs/
+
+# Test vectors are generated (they include a throwaway RSA key)
+tests/vectors/out/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Recordings and device secrets: never commit these
+plaud-ble/
+plaude-ble/
+plaud-recordings/
+*.plaud
+*.plaud.part
+*.ogg
+secrets/
+state.json
+state.dat
+*.pem
+sn_signature.json

@@ -26,6 +26,8 @@ A macOS menu-bar app (and a pair of Python scripts) that talk to a **Plaud Note 
 
 ---
 
+> **Windows 11:** a C# / .NET 8 port of this app lives in [`windows/`](windows/README.md), with a tray icon, the same protocol and the same download safety rules. GitHub Actions builds `PlaudeArchiver.exe` for x64 and ARM.
+
 ## What this is
 
 Plaud recorders upload your audio to Plaud's cloud, where it gets transcribed and summarised. The recordings are "end-to-end encrypted", but the key comes from Plaud's own servers, so *they* can read everything. And if you only want your raw audio on your own machine, you normally have to go through their app and their cloud.
