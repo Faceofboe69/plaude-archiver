@@ -26,6 +26,8 @@ A macOS menu-bar app (and a pair of Python scripts) that talk to a **Plaud Note 
 
 ---
 
+> **Android:** a phone app that pulls recordings straight off the recorder over Bluetooth lives in [`android/`](android/README.md) on the `android-port` branch. GitHub Actions builds the APK.
+
 ## What this is
 
 Plaud recorders upload your audio to Plaud's cloud, where it gets transcribed and summarised. The recordings are "end-to-end encrypted", but the key comes from Plaud's own servers, so *they* can read everything. And if you only want your raw audio on your own machine, you normally have to go through their app and their cloud.

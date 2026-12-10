@@ -1,0 +1,49 @@
+name: android
+
+on:
+  push:
+    paths: ['android/**', '.github/workflows/android.yml', 'plaud_ble_pull.py']
+  pull_request:
+    paths: ['android/**', '.github/workflows/android.yml', 'plaud_ble_pull.py']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: android
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: gradle/actions/setup-gradle@v4
+      - run: pip install cryptography
+      - name: Make test vectors (Python cryptography + the original script as reference)
+        run: python tests/vectors/make_vectors.py tests/vectors/out
+      - name: Core tests (crypto, protocol, simulated Note Pro)
+        run: ./gradlew --no-daemon :core:test
+      - name: Stable signing key (optional)
+        # With these two secrets set, every build is signed with the same key, so a new APK
+        # installs over the old one and keeps your sign-in. Without them, a throwaway debug key is used.
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        if: env.KEYSTORE_B64 != ''
+        run: mkdir -p keystore && echo "$KEYSTORE_B64" | base64 -d > keystore/plaude.jks
+      - name: Build the APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: ./gradlew --no-daemon :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PlaudeArchiver-android-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
